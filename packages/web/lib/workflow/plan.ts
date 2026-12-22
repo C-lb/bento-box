@@ -1,7 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { CHAINABLE_KINDS, canFollow, isChainable, kindsFor } from "./compat";
+import { assertUsable, DEFAULT_MODEL, MAX_TOKENS } from "../model";
 
-const PLANNER_MODEL = process.env.EE_PLANNER_MODEL ?? "claude-opus-4-8";
+const PLANNER_MODEL = process.env.EE_PLANNER_MODEL ?? DEFAULT_MODEL;
 
 export interface ProposedStep {
   toolId: string;
@@ -45,14 +46,12 @@ function buildPlannerPrompt(goal: string): string {
 export async function proposeChain(client: Anthropic, goal: string): Promise<ProposedStep[]> {
   const res: any = await client.messages.create({
     model: PLANNER_MODEL,
-    max_tokens: 2048,
-    output_config: { format: { type: "json_schema", schema: PLAN_SCHEMA } },
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: "low", format: { type: "json_schema", schema: PLAN_SCHEMA } },
     messages: [{ role: "user", content: buildPlannerPrompt(goal) }],
   } as any);
 
-  if (res.stop_reason === "refusal") {
-    throw new Error("planner model refused to propose a chain");
-  }
+  assertUsable(res, "planner model refused to propose a chain");
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   let parsed: any;
   try {
@@ -88,8 +87,8 @@ export async function synthesizeParams(
 ): Promise<Record<string, unknown>> {
   const res: any = await client.messages.create({
     model: PLANNER_MODEL,
-    max_tokens: 1024,
-    output_config: { format: { type: "json_schema", schema: paramsSchema } },
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: "low", format: { type: "json_schema", schema: paramsSchema } },
     messages: [
       {
         role: "user",
@@ -98,9 +97,7 @@ export async function synthesizeParams(
     ],
   } as any);
 
-  if (res.stop_reason === "refusal") {
-    throw new Error(`param synthesis refused for step "${toolId}"`);
-  }
+  assertUsable(res, `param synthesis refused for step "${toolId}"`);
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   try {
     return JSON.parse(text);

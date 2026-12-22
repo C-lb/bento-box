@@ -2,10 +2,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import { buildVisionPrompt, type VisionScore } from "@event-editor/core/rank";
 import { buildSummaryPrompt, buildDocumentSummaryPrompt, buildEventDetailsPrompt, buildLinkedInPrompt, buildArticlePrompt, buildSelectionRewritePrompt, type EventDetails } from "@event-editor/core/transcribe";
 import { buildSpeakerSegmentPrompt, buildTopicSegmentPrompt, normalizeSpeakerGroups, type SlideText, type SpeakerGroup } from "@event-editor/core/pptx";
+import { assertUsable, DEFAULT_MODEL, MAX_TOKENS } from "./model";
 
-export const VISION_MODEL = process.env.EE_VISION_MODEL ?? "claude-opus-4-8";
+export const VISION_MODEL = process.env.EE_VISION_MODEL ?? DEFAULT_MODEL;
 
-export const SUMMARY_MODEL = process.env.EE_SUMMARY_MODEL ?? "claude-opus-4-8";
+export const SUMMARY_MODEL = process.env.EE_SUMMARY_MODEL ?? DEFAULT_MODEL;
 
 const SCORE_SCHEMA = {
   type: "object",
@@ -57,8 +58,8 @@ export async function scorePhoto(
 ): Promise<VisionScore> {
   const res: any = await client.messages.create({
     model: VISION_MODEL,
-    max_tokens: 1024,
-    output_config: { format: { type: "json_schema", schema: SCORE_SCHEMA } },
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: "low", format: { type: "json_schema", schema: SCORE_SCHEMA } },
     messages: [
       {
         role: "user",
@@ -70,9 +71,7 @@ export async function scorePhoto(
     ],
   } as any);
 
-  if (res.stop_reason === "refusal") {
-    throw new Error("vision model refused to score this image");
-  }
+  assertUsable(res, "vision model refused to score this image");
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   let parsed: any;
   try {
@@ -90,11 +89,11 @@ export async function scorePhoto(
 export async function extractEventDetails(client: Anthropic, contextText: string, transcript: string): Promise<EventDetails> {
   const res: any = await client.messages.create({
     model: SUMMARY_MODEL,
-    max_tokens: 1024,
-    output_config: { format: { type: "json_schema", schema: DETAILS_SCHEMA } },
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: "low", format: { type: "json_schema", schema: DETAILS_SCHEMA } },
     messages: buildEventDetailsPrompt(contextText, transcript),
   } as any);
-  if (res.stop_reason === "refusal") throw new Error("model refused to extract event details");
+  assertUsable(res, "model refused to extract event details");
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   let parsed: any;
   try { parsed = JSON.parse(text); } catch { throw new Error("event details model returned unparseable output"); }
@@ -108,8 +107,8 @@ export async function extractEventDetails(client: Anthropic, contextText: string
 
 export async function generateFormattedSummary(client: Anthropic, format: "linkedin" | "article", transcript: string, details: EventDetails, examples: string[]): Promise<string> {
   const messages = format === "linkedin" ? buildLinkedInPrompt(transcript, details, examples) : buildArticlePrompt(transcript, details, examples);
-  const res: any = await client.messages.create({ model: SUMMARY_MODEL, max_tokens: 4096, messages } as any);
-  if (res.stop_reason === "refusal") throw new Error(`model refused to write the ${format} summary`);
+  const res: any = await client.messages.create({ model: SUMMARY_MODEL, max_tokens: MAX_TOKENS, output_config: { effort: "medium" }, messages } as any);
+  assertUsable(res, `model refused to write the ${format} summary`);
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   if (!text.trim()) throw new Error(`${format} model returned empty output`);
   return text.trim();
@@ -117,8 +116,8 @@ export async function generateFormattedSummary(client: Anthropic, format: "linke
 
 export async function regenerateSelection(client: Anthropic, format: "linkedin" | "article", fullDraft: string, selection: string, details: EventDetails, examples: string[]): Promise<string> {
   const messages = buildSelectionRewritePrompt(format, fullDraft, selection, details, examples);
-  const res: any = await client.messages.create({ model: SUMMARY_MODEL, max_tokens: 2048, messages } as any);
-  if (res.stop_reason === "refusal") throw new Error("model refused to rewrite the selection");
+  const res: any = await client.messages.create({ model: SUMMARY_MODEL, max_tokens: MAX_TOKENS, output_config: { effort: "medium" }, messages } as any);
+  assertUsable(res, "model refused to rewrite the selection");
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   if (!text.trim()) throw new Error("selection rewrite returned empty output");
   return text.trim();
@@ -127,12 +126,11 @@ export async function regenerateSelection(client: Anthropic, format: "linkedin" 
 async function summarise(client: Anthropic, messages: any, subject: string): Promise<string> {
   const res: any = await client.messages.create({
     model: SUMMARY_MODEL,
-    max_tokens: 2048,
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: "medium" },
     messages,
   } as any);
-  if (res.stop_reason === "refusal") {
-    throw new Error(`summary model refused to summarize this ${subject}`);
-  }
+  assertUsable(res, `summary model refused to summarize this ${subject}`);
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   if (!text.trim()) throw new Error("summary model returned empty output");
   return text.trim();
@@ -149,11 +147,11 @@ export async function summarizeDocument(client: Anthropic, text: string): Promis
 export async function segmentSpeakers(client: Anthropic, slides: SlideText[]): Promise<SpeakerGroup[]> {
   const res: any = await client.messages.create({
     model: SUMMARY_MODEL,
-    max_tokens: 2048,
-    output_config: { format: { type: "json_schema", schema: SEGMENT_SCHEMA } },
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: "low", format: { type: "json_schema", schema: SEGMENT_SCHEMA } },
     messages: [{ role: "user", content: [{ type: "text", text: buildSpeakerSegmentPrompt(slides) }] }],
   } as any);
-  if (res.stop_reason === "refusal") throw new Error("model refused to segment the deck");
+  assertUsable(res, "model refused to segment the deck");
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   const parsed = JSON.parse(text) as { groups: SpeakerGroup[] };
   return normalizeSpeakerGroups(parsed.groups, slides.length);
@@ -162,11 +160,11 @@ export async function segmentSpeakers(client: Anthropic, slides: SlideText[]): P
 export async function segmentByTopic(client: Anthropic, slides: SlideText[]): Promise<SpeakerGroup[]> {
   const res: any = await client.messages.create({
     model: SUMMARY_MODEL,
-    max_tokens: 2048,
-    output_config: { format: { type: "json_schema", schema: SEGMENT_SCHEMA } },
+    max_tokens: MAX_TOKENS,
+    output_config: { effort: "low", format: { type: "json_schema", schema: SEGMENT_SCHEMA } },
     messages: [{ role: "user", content: [{ type: "text", text: buildTopicSegmentPrompt(slides) }] }],
   } as any);
-  if (res.stop_reason === "refusal") throw new Error("model refused to segment the deck");
+  assertUsable(res, "model refused to segment the deck");
   const text = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
   const parsed = JSON.parse(text) as { groups: SpeakerGroup[] };
   return normalizeSpeakerGroups(parsed.groups, slides.length, "Section");

@@ -39,6 +39,7 @@ export const sliceStep: StepAdapter<FileRef, SliceParams, FilesRef> = {
           type: "object",
           properties: { label: { type: "string" }, ranges: { type: "string" } },
           required: ["label", "ranges"],
+          additionalProperties: false,
         },
       },
     },
