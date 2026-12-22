@@ -6,9 +6,8 @@
 #
 # To rebuild + redeploy new code, run scripts/deploy-tunnel-server.sh instead of
 # doing this by hand -- it builds, refreshes the standalone tree's static assets,
-# migrates the DB the standalone server.js ACTUALLY opens (which is a different
-# file than the repo-root one `npm run migrate` touches -- server.js resolves
-# EE_DB_PATH relative to its own directory, not $REPO), then kickstarts this
+# migrates the server's own DB (see scripts/server-data-env.sh; the repo-root one
+# that `npm run migrate` touches is the dev copy), then kickstarts this
 # LaunchAgent. Skipping any one of those steps by hand is what caused the
 # unstyled-CSS render and the "no such table: oauth_tokens" incidents.
 #
@@ -76,12 +75,15 @@ cd "$REPO"
 
 load_env ./.env
 load_env ./.env.tunnel
+. ./scripts/server-data-env.sh
 
 SERVER="packages/web/.next/standalone/packages/web/server.js"
 
 # Preflight: fail with a readable reason instead of a silent 127 crash-loop.
 command -v node >/dev/null 2>&1 || fatal "node not on PATH ($PATH) — check the LaunchAgent PATH key"
 [ -f "$SERVER" ] || fatal "standalone build missing: $REPO/$SERVER — run scripts/deploy-tunnel-server.sh"
+# A missing DB must stop the server: SQLite would create an empty one and look fine.
+[ -s "$EE_DB_PATH" ] || fatal "database missing: $EE_DB_PATH -- run scripts/deploy-tunnel-server.sh, or restore a backup"
 for _req in EE_AUTH_PASSCODE EE_AUTH_SECRET; do
   eval "_v=\${$_req:-}"
   [ -n "$_v" ] || fatal "$_req is empty — check .env.tunnel"

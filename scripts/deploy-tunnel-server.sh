@@ -22,15 +22,11 @@ rm -rf "$STANDALONE_WEB/.next/static" "$STANDALONE_WEB/public"
 cp -R "$REPO/packages/web/.next/static" "$STANDALONE_WEB/.next/static"
 cp -R "$REPO/packages/web/public" "$STANDALONE_WEB/public"
 
-echo "==> 3/4 migrate the DB the standalone server actually opens"
-# The standalone server.js resolves EE_DB_PATH relative to ITS OWN directory
-# ($STANDALONE_WEB), not the repo root -- so this must be an absolute path,
-# not the repo-root-relative "./data/app.db" the top-level `npm run migrate`
-# uses. Mirror .env's leaf filename so this stays correct if that ever changes.
-DB_LEAF="$(grep '^EE_DB_PATH=' "$REPO/.env" | cut -d= -f2- | xargs basename)"
-STANDALONE_DB="$STANDALONE_WEB/data/$DB_LEAF"
-mkdir -p "$STANDALONE_WEB/data"
-EE_DB_PATH="$STANDALONE_DB" npm -w @event-editor/core run migrate
+echo "==> 3/4 migrate the server's DB"
+# Its data lives outside the repo, so the build above can't touch it.
+. "$REPO/scripts/server-data-env.sh"
+mkdir -p "$EE_DATA_DIR"
+npm -w @event-editor/core run migrate
 
 echo "==> 4/4 restart the server"
 launchctl kickstart -k "gui/$(id -u)/com.caleb.bento-server"
